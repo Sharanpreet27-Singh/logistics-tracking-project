@@ -1,6 +1,8 @@
-import { checkSchema, connectDB, sequelize } from '../config/db.js';
+import { connectDB, db } from '../config/db.js';
 import { env } from '../config/env.js';
+import { uniqueKeys } from '../models/Collection.js';
 import { Alert, Driver, Shipment, User, Vehicle } from '../models/index.js';
+import { hashPassword } from '../models/User.js';
 import { roadDistanceKm, estimateMinutes } from '../utils/geo.js';
 import { makeTrackingId } from '../utils/trackingId.js';
 import { city } from './cities.js';
@@ -11,17 +13,17 @@ const DAY = 24 * HOUR;
 const ago = (ms) => new Date(Date.now() - ms);
 const after = (date, ms) => new Date(date.getTime() + ms);
 
-if (!env.demoMode) throw new Error('Demo seeding requires DEMO_MODE=true and a disposable database.');
+if (!env.demoMode || !env.firestoreEmulatorHost || !env.firebaseProjectId.startsWith('demo-')) {
+  throw new Error('Demo seeding requires DEMO_MODE=true and a demo-* project on the Firestore emulator.');
+}
 
-async function seedDemo(transaction) {
-  for (const model of [Alert, Shipment, Driver, Vehicle, User]) await model.destroy({ where: {}, transaction });
-
+async function demoRecords() {
   // ---- Users ----
-  await User.bulkCreate([
-    { name: 'Aarav Admin', email: 'admin@fleet.com', passwordHash: await User.hash('Admin@123'), role: 'admin' },
-    { name: 'Meera Manager', email: 'manager@fleet.com', passwordHash: await User.hash('Manager@123'), role: 'manager' },
-    { name: 'Dev Dispatcher', email: 'dispatcher@fleet.com', passwordHash: await User.hash('Dispatch@123'), role: 'dispatcher' },
-  ], { transaction });
+  const users = [
+    { name: 'Aarav Admin', email: 'admin@fleet.com', passwordHash: await hashPassword('Admin@123'), role: 'admin' },
+    { name: 'Meera Manager', email: 'manager@fleet.com', passwordHash: await hashPassword('Manager@123'), role: 'manager' },
+    { name: 'Dev Dispatcher', email: 'dispatcher@fleet.com', passwordHash: await hashPassword('Dispatch@123'), role: 'dispatcher' },
+  ];
 
   // ---- Vehicles ----
   const vehicleData = [
@@ -34,17 +36,14 @@ async function seedDemo(transaction) {
     ['HR38KL6007', 'Mini Truck', 'Tata', 'Intra V30', 1300],
     ['DL3MN7008', 'Van', 'Force', 'Traveller Cargo', 1200],
   ];
-  const vehicles = await Vehicle.bulkCreate(
-    vehicleData.map(([registrationNo, type, make, model, capacityKg], i) => ({
-      registrationNo, type, make, model, capacityKg,
-      fuelType: i === 3 ? 'CNG' : 'Diesel',
-      nextServiceDate: after(new Date(), DAY * (15 + i * 9)),
-      insuranceExpiry: after(new Date(), DAY * (i === 2 ? 12 : 120 + i * 20)),
-      status: i === 7 ? 'maintenance' : 'idle',
-      lastUpdated: new Date(),
-    })),
-    { transaction }
-  );
+  const vehicles = vehicleData.map(([registrationNo, type, make, model, capacityKg], i) => Vehicle.build({
+    registrationNo, type, make, model, capacityKg,
+    fuelType: i === 3 ? 'CNG' : 'Diesel',
+    nextServiceDate: after(new Date(), DAY * (15 + i * 9)),
+    insuranceExpiry: after(new Date(), DAY * (i === 2 ? 12 : 120 + i * 20)),
+    status: i === 7 ? 'maintenance' : 'idle',
+    lastUpdated: new Date(),
+  }));
 
   // ---- Drivers ----
   const driverData = [
@@ -52,16 +51,13 @@ async function seedDemo(transaction) {
     ['Vikram Yadav', '9810000004', 4.5], ['Harpreet Gill', '9810000005', 4.9], ['Manoj Verma', '9810000006', 3.9],
     ['Imran Khan', '9810000007', 4.3],
   ];
-  const drivers = await Driver.bulkCreate(
-    driverData.map(([name, phone, rating], i) => ({
-      name, phone, rating,
-      email: `${name.split(' ')[0].toLowerCase()}@fleet.com`,
-      licenseNo: `HR0620200${1000 + i}`,
-      licenseExpiry: after(new Date(), DAY * (i === 5 ? 20 : 300 + i * 30)),
-      status: i === 6 ? 'off-duty' : 'available',
-    })),
-    { transaction }
-  );
+  const drivers = driverData.map(([name, phone, rating], i) => Driver.build({
+    name, phone, rating,
+    email: `${name.split(' ')[0].toLowerCase()}@fleet.com`,
+    licenseNo: `HR0620200${1000 + i}`,
+    licenseExpiry: after(new Date(), DAY * (i === 5 ? 20 : 300 + i * 30)),
+    status: i === 6 ? 'off-duty' : 'available',
+  }));
 
   // ---- Shipments ----
   const customers = ['Sharma Traders', 'Bharat Foods', 'Kapoor Textiles', 'Gill Agro', 'Metro Retail', 'Jain Electronics', 'Verma Steel', 'Sunrise Pharma'];
@@ -86,7 +82,7 @@ async function seedDemo(transaction) {
     const timeline = steps.map((st, k) => {
       const note = st === 'Created' ? 'Shipment created' : st === 'Assigned' && vehicle ? `${vehicle.registrationNo} / ${driver.name}` : st === 'Failed' ? failNote : undefined;
       const at = st === 'Delivered' ? deliveredAt : st === 'Failed' ? after(createdAt, stepGap[3] + transitMs * 0.7) : after(createdAt, stepGap[k] ?? stepGap[3]);
-      return { status: st, note, at };
+      return { status: st, ...(note !== undefined && { note }), at };
     });
     // Promised ETA: created + handling + transit. Late deliveries are seeded by delivering after it.
     let eta = after(createdAt, HOUR + transitMs);
@@ -152,23 +148,47 @@ async function seedDemo(transaction) {
     }));
   }
 
-  for (const row of [...vehicles, ...drivers]) await row.save({ transaction });
-  await Shipment.bulkCreate(shipments, { transaction });
-
-  await Alert.bulkCreate([
+  const alerts = [
     { type: 'speeding', severity: 'warning', message: 'HR38AB1002 is travelling at 92 km/h', vehicle: vehicles[1]._id },
     { type: 'document_expiry', severity: 'warning', message: 'Insurance for HR55CD2003 expires in 12 days', vehicle: vehicles[2]._id },
     { type: 'delivery_failed', severity: 'critical', message: 'Delivery failed: Consignee unavailable', vehicle: vehicles[5]._id },
-  ], { transaction });
-  return shipments.length;
+  ];
+  return [
+    [User, users.map((user) => User.build(user))],
+    [Vehicle, vehicles],
+    [Driver, drivers],
+    [Shipment, shipments.map((shipment) => Shipment.build(shipment))],
+    [Alert, alerts.map((alert) => Alert.build(alert))],
+  ];
 }
 
 try {
   await connectDB();
-  await checkSchema();
-  const shipmentCount = await sequelize.transaction(seedDemo);
+  const groups = await demoRecords();
+  const replacementKeys = new Set();
+  for (const [model, records] of groups) {
+    if (!model.uniqueField) continue;
+    for (const record of records) {
+      const path = model.key(record[model.uniqueField]).path;
+      if (replacementKeys.has(path)) throw new Error('Duplicate demo record. Retry the seed command.');
+      replacementKeys.add(path);
+    }
+  }
+  await db.runTransaction(async (transaction) => {
+    const collections = [uniqueKeys, ...groups.map(([model]) => model.ref)];
+    const snapshots = await Promise.all(collections.map((collection) => transaction.get(collection.select())));
+    for (const snapshot of snapshots) {
+      for (const doc of snapshot.docs) {
+        if (!replacementKeys.has(doc.ref.path)) transaction.delete(doc.ref);
+      }
+    }
+    for (const [model, records] of groups) {
+      for (const record of records) model.write(transaction, record, 'set');
+    }
+  });
+  const shipmentCount = groups.find(([model]) => model === Shipment)[1].length;
   console.log('Seeded: 3 users, 8 vehicles, 7 drivers, %d shipments, 3 alerts', shipmentCount);
   console.log('Login: admin@fleet.com / Admin@123');
 } finally {
-  await sequelize.close();
+  await db.terminate();
 }

@@ -4,28 +4,28 @@ import { Driver } from './Driver.js';
 import { Shipment } from './Shipment.js';
 import { Alert } from './Alert.js';
 
-function link(source, target, foreignKey, options = {}) {
-  source.belongsTo(target, { as: `${foreignKey}Record`, foreignKey, onDelete: 'SET NULL', onUpdate: 'CASCADE', ...options });
-}
-
-// db:init adds this side of the circular assignment after both tables exist.
-link(Vehicle, Driver, 'assignedDriver', { constraints: false });
-link(Driver, Vehicle, 'assignedVehicle');
-link(Shipment, Vehicle, 'vehicle');
-link(Shipment, Driver, 'driver');
-link(Shipment, User, 'createdBy');
-link(Alert, Vehicle, 'vehicle');
-link(Alert, Shipment, 'shipment');
+Vehicle.references.push([Driver, 'assignedVehicle'], [Shipment, 'vehicle'], [Alert, 'vehicle']);
+Driver.references.push([Vehicle, 'assignedDriver'], [Shipment, 'driver']);
+Shipment.references.push([Alert, 'shipment']);
+User.references.push([Shipment, 'createdBy']);
 
 export { User, Vehicle, Driver, Shipment, Alert };
 
-export function serialize(row) {
-  const fields = row.get({ plain: true });
-  for (const { as, foreignKey } of Object.values(row.constructor.associations)) {
-    if (Object.hasOwn(fields, as)) {
-      fields[foreignKey] = fields[as];
-      delete fields[as];
+export async function populate(rows, links) {
+  const resolved = await Promise.all(links.map(async ([field, model, fields]) => {
+    const ids = [...new Set(rows.map((row) => row[field]).filter(Boolean))];
+    const records = await model.getMany(ids);
+    return [field, records, fields];
+  }));
+
+  return rows.map((row) => {
+    const values = { ...row };
+    for (const [field, records, fields] of resolved) {
+      const linked = records.get(row[field]) || null;
+      values[field] = linked && fields ? Object.fromEntries(fields.map((key) => [key, linked[key]])) : linked;
     }
-  }
-  return fields;
+    return values;
+  });
 }
+
+export const shipmentFleet = [['vehicle', Vehicle], ['driver', Driver]];

@@ -1,6 +1,6 @@
 @echo off
 rem Starts FleetTrack for local development in three terminal windows (API, client, GPS simulator).
-rem Needs Node 18+ and a configured MySQL demo database.
+rem Start the Firestore emulator first.
 rem Double-click this file or run it from a terminal. Close the three windows to stop.
 
 cd /d "%~dp0.."

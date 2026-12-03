@@ -4,7 +4,7 @@
 ![Vite](https://img.shields.io/badge/Vite-5-646CFF?logo=vite&logoColor=white)
 ![Tailwind](https://img.shields.io/badge/Tailwind_CSS-3-38BDF8?logo=tailwindcss&logoColor=white)
 ![Node.js](https://img.shields.io/badge/Node.js-18%2B-339933?logo=nodedotjs&logoColor=white)
-![MySQL](https://img.shields.io/badge/MySQL-8-4479A1?logo=mysql&logoColor=white)
+![Firestore](https://img.shields.io/badge/Firebase-Cloud%20Firestore-DD2C00?logo=firebase&logoColor=white)
 ![Socket.IO](https://img.shields.io/badge/Socket.IO-4-010101?logo=socketdotio&logoColor=white)
 ![Docker](https://img.shields.io/badge/Docker-optional-2496ED?logo=docker&logoColor=white)
 ![License](https://img.shields.io/badge/License-MIT-green)
@@ -40,7 +40,13 @@ The UI follows a warm "delivery app" look: cream background, yellow accents, a w
 
 ## 🚀 Quick Start
 
-Install Node.js 18 or newer and npm. For the demo, create a disposable MySQL database named `fleet_tracking_demo` and a database user with access to it. To use a real fleet database on AWS, follow [Start with real fleet data](#start-with-real-fleet-data).
+Install Node.js 20 or newer, npm, and Java 21 or newer. Start the local Firestore emulator from the project root and leave it running in its own terminal. The demo project needs no cloud account.
+
+```bash
+npx --yes firebase-tools@14.12.0 emulators:start --only firestore --project demo-fleettrack
+```
+
+For an operating fleet, follow [Start with real fleet data](#start-with-real-fleet-data).
 
 ### Option A: one command from the repo root (recommended)
 
@@ -49,7 +55,6 @@ npm install          # root launcher tools (concurrently, wait-on)
 npm run setup        # installs server/ and client/ dependencies
 cp server/.env.example server/.env
 cp client/.env.example client/.env
-# Set DB_USER and DB_PASSWORD in server/.env.
 npm run db:init
 npm run seed         # resets the demo tables and inserts sample records
 npm run dev:all      # API on :5000, client on :5173, and the GPS simulator, all in one terminal
@@ -64,7 +69,6 @@ Other root scripts: `npm run dev` (API + client, no simulator), `npm run simulat
 cd server
 npm install
 cp .env.example .env
-# Set DB_USER and DB_PASSWORD in .env.
 npm run db:init
 npm run seed        # creates demo users, vehicles, drivers and shipments
 npm run dev         # API + sockets on http://localhost:5000
@@ -82,7 +86,7 @@ npm run simulate
 
 ### Option C: one double-click (Windows) or one script (macOS / Linux)
 
-Configure the MySQL demo credentials in `server/.env` and run `npm run db:init` and `npm run seed`. Use `scripts\start-local.cmd` on Windows or `bash scripts/start-local.sh` on macOS and Linux to start the API, client, and simulator.
+Start the Firestore emulator, then run `npm run seed` to load the demo. Use `scripts\start-local.cmd` on Windows or `bash scripts/start-local.sh` on macOS and Linux to start the API, client, and simulator.
 
 ### Try the production build locally
 
@@ -94,27 +98,45 @@ This is exactly what runs on a server: one Node process serving both the API and
 
 ### Start with real fleet data
 
-Install the dependencies and create or select a MySQL database in Amazon RDS. Copy `server/.env.production.example` to `server/.env` for a new install. Fill in the connection settings from your RDS instance and MySQL user. [Amazon RDS connection guide](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_ConnectToInstance.html)
+Install the dependencies and create the default Cloud Firestore database in a Firebase project dedicated to FleetTrack. Copy `server/.env.production.example` to `server/.env` and configure server credentials with access to read and write its Firestore data. [Cloud Firestore server setup](https://firebase.google.com/docs/firestore/quickstart-server)
 
 | Setting | Value |
 |---|---|
-| `DB_HOST`, `DB_PORT` | RDS endpoint hostname and port (typically `3306`) |
-| `DB_NAME` | MySQL database name, for example `fleet_tracking_live` |
-| `DB_USER`, `DB_PASSWORD` | MySQL database username and password |
-| `DB_SSL`, `DB_SSL_CA` | `true` and `certs/rds-global-bundle.pem` |
+| `FIREBASE_PROJECT_ID` | Firebase project ID |
+| `GOOGLE_APPLICATION_CREDENTIALS` | Absolute path to an Application Default Credentials configuration file when the host does not provide an identity |
+| `FIRESTORE_EMULATOR_HOST` | Set only for local emulator runs |
 | `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET` | Two distinct random strings. Run `node -p "require('crypto').randomBytes(48).toString('hex')"` twice to generate them. |
 | `HOST` | `127.0.0.1` for access from this computer |
 | `CLIENT_URL` | `http://localhost:5000` for a local server, or your site's HTTPS origin when deployed |
 | `NODE_ENV`, `SERVE_CLIENT` | `production`, `true` |
 | `DEMO_MODE`, `TRUST_PROXY` | `false` and `0` for a local server. The EC2 setup uses `TRUST_PROXY=1` behind Nginx. |
 
-Download the RDS CA bundle to `server/certs/rds-global-bundle.pem`. The API validates the database endpoint and certificate over TLS. The machine running FleetTrack needs a network route to RDS and access to its MySQL port through the RDS security group. [AWS certificate bundles](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/UsingWithRDS.SSL.html) · [AWS RDS connectivity](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_ConnectToInstance.html)
+Deploy the repository's Firestore rules and indexes with a Firebase CLI account authorized to administer that project. The rules let FleetTrack's server handle authorization and deny direct client access to its collections.
 
-Run `npm run db:init` from the project root with credentials that can create tables, indexes, and foreign keys in the database. This command can be rerun and preserves existing MySQL records. For an established schema, the API uses ordinary read and write access.
+```bash
+npx --yes firebase-tools@14.12.0 deploy --only firestore:rules,firestore:indexes --project YOUR_PROJECT_ID
+npm run db:init
+```
 
-Add `ADMIN_NAME` (your full name), `ADMIN_EMAIL` (your work email), and `ADMIN_PASSWORD` (a unique password of at least 15 characters and at most 72 UTF-8 bytes) to `server/.env`. Quote values with spaces or `#`. Run `npm run admin:create` once from the root, then remove the three `ADMIN_*` values. The command creates an admin account in the configured database and preserves any existing account with the same email.
+Wait until the indexes show as ready in the Firebase console before starting the app. The database check can run repeatedly. Firestore creates collections on the first write. [Cloud Firestore indexes](https://firebase.google.com/docs/firestore/query-data/indexing)
+
+For a new database, add `ADMIN_NAME` (your full name), `ADMIN_EMAIL` (your work email), and `ADMIN_PASSWORD` (a unique password of at least 15 characters and at most 72 UTF-8 bytes) to `server/.env`. Quote values with spaces or `#`. Run `npm run admin:create` once from the root, then remove the three `ADMIN_*` values. An existing account keeps its current password.
 
 Run `npm run serve` and sign in at [http://localhost:5000](http://localhost:5000). Start by adding your vehicles and drivers, then create shipments. A vehicle appears on the map after its first position arrives from a GPS device gateway. Native installs read `server/.env`. The root `.env` is for Docker Compose, and `client/.env` is for browser-facing settings.
+
+### Copy an existing MySQL or Amazon RDS database
+
+Pause writes to the source app before switching databases and start with an empty Firestore target. From a machine that can reach both databases, install the server's development dependencies with `npm ci --prefix server`. Configure the Firestore destination in `server/.env` and supply a read-only MySQL account through these environment variables.
+
+| Setting | Value |
+|---|---|
+| `MYSQL_SOURCE_HOST`, `MYSQL_SOURCE_PORT` | Source hostname and port (defaults to `3306`) |
+| `MYSQL_SOURCE_DATABASE` | Existing FleetTrack database |
+| `MYSQL_SOURCE_USER`, `MYSQL_SOURCE_PASSWORD` | MySQL account with read access |
+| `MYSQL_SOURCE_SSL_CA` | Path to the trusted CA bundle for the MySQL host |
+| `MYSQL_SOURCE_SSL` | Defaults to `true`. Use `false` only with a loopback source |
+
+Run `npm run db:migrate:mysql` and compare the reported counts with the source. The command reads a consistent snapshot and copies users, vehicles, drivers, shipments, and alerts. Existing IDs, password hashes, and tracking IDs carry over. If interrupted, rerun the import against the same frozen source. It skips IDs already copied and reports uniqueness conflicts. Verify existing sign-in and tracking before pointing users at the Firestore-backed app. Keep the source database as your rollback copy.
 
 ### Sign in to the demo
 
@@ -128,7 +150,7 @@ Open **http://localhost:5173**. The login page has one-click demo-account chips,
 
 Then open **Live tracking** to see the four seeded trucks driving toward their destinations. At the simulator's default speed-up they arrive within a few minutes; after that, create a shipment on the **Shipments** page, assign a vehicle, and press **Start transit** to put a new truck on the road. The public tracking page is at `/track` (try any tracking ID from the Shipments page).
 
-> ⚠️ The demo accounts are for development only. Never run `npm run seed` against a production database (it wipes all collections) and remove the demo users before going live.
+> ⚠️ `npm run seed` resets FleetTrack data in the selected `demo-*` emulator project. Use a separate project for data you want to keep.
 
 ---
 
@@ -139,8 +161,8 @@ Then open **Live tracking** to see the four seeded trucks driving toward their d
 | Red overlay in the browser: *"The `bg-cream` class does not exist"* | The Vite dev server was started before `client/tailwind.config.js` changed and kept the old config in memory. Stop the client (`Ctrl+C`) and start it again. |
 | Production site shows a blank page or missing fonts/tiles | Check the browser console for Content-Security-Policy errors; the allowed sources are set in `server/src/app.js`. Make sure `CLIENT_URL` in `server/.env` is the address you open in the browser. |
 | `Port 5173 is already in use` | A previous dev server is still running. Close that terminal, or on Windows run `netstat -ano \| findstr :5173` and then `taskkill /PID <pid> /F`. |
-| MySQL connection fails | Check the endpoint, port, database name, username and password. For RDS, also check the network route, security group and `DB_SSL_CA`. |
-| FleetTrack MySQL schema is incomplete | Run `npm run db:init` using a MySQL user with schema creation privileges. |
+| Firestore connection fails | Check `FIREBASE_PROJECT_ID` and the emulator address or server's Application Default Credentials. Run `npm run db:init` to check connectivity. |
+| Firestore reports a missing index | Deploy `firestore.indexes.json` and wait for index creation to finish. |
 | Simulator says `No In Transit shipments yet` | Every shipment has been delivered. With `npm run dev:all` the simulator books new trips by itself within 10 seconds; otherwise create and dispatch one in the UI, or run `npm run seed` to reset the demo data. |
 | Map tiles are blank | Tiles come from `server.arcgisonline.com` (Esri) and need internet access. To use another provider, set `VITE_MAP_TILE_URL` in `client/.env`. |
 | Top bar shows **Reconnecting** | The client lost its socket to the API. Make sure the API is running on port 5000 and that `client/.env` points to it. |
@@ -220,7 +242,7 @@ flowchart LR
         SK[Socket.IO server]
     end
 
-    DB[(MySQL / Amazon RDS)]
+    DB[(Cloud Firestore)]
     GPS[GPS device / simulator]
 
     UI -->|REST via Axios| RT
@@ -230,7 +252,7 @@ flowchart LR
     SK --> DB
 ```
 
-Requests pass through authentication and authorization to controllers and Sequelize models backed by MySQL. Controllers publish Socket.IO updates after database commits.
+Requests pass through authentication and authorization to controllers and Firestore collections. Controllers publish Socket.IO updates after database commits.
 
 ---
 
@@ -254,7 +276,7 @@ Requests pass through authentication and authorization to controllers and Sequel
 | Technology | Purpose |
 |---|---|
 | Node.js 18+ / Express 4 | REST API |
-| MySQL + Sequelize + mysql2 | Relational storage and MySQL driver for Amazon RDS |
+| Firebase Cloud Firestore + @google-cloud/firestore | Server-side document storage and transactions |
 | Socket.IO 4 | Real-time communication |
 | jsonwebtoken + bcryptjs | Authentication, password hashing |
 | Zod | Request validation |
@@ -264,7 +286,7 @@ Requests pass through authentication and authorization to controllers and Sequel
 
 ### Tooling
 - Root `package.json` uses `concurrently` and `wait-on` to run the API, client and simulator from one terminal.
-- Docker Compose runs the API and Nginx-served client. The API connects to RDS MySQL, and Nginx proxies `/api` and `/socket.io`.
+- Docker Compose runs the API and Nginx-served client. The API connects to Cloud Firestore, and Nginx proxies `/api` and `/socket.io`.
 - GitHub Actions workflow in `.github/workflows/ci.yml`.
 
 ---
@@ -397,12 +419,8 @@ Admin, manager and dispatcher are all operations roles with the same day-to-day 
 ```env
 NODE_ENV=development
 PORT=5000
-DB_HOST=127.0.0.1
-DB_PORT=3306
-DB_NAME=fleet_tracking_demo
-DB_USER=fleettrack
-DB_PASSWORD=
-DB_SSL=false
+FIREBASE_PROJECT_ID=demo-fleettrack
+FIRESTORE_EMULATOR_HOST=127.0.0.1:8080
 DEMO_MODE=true
 JWT_ACCESS_SECRET=change_me_access
 JWT_REFRESH_SECRET=change_me_refresh
@@ -413,7 +431,7 @@ CLIENT_URL=http://localhost:5173
 
 Optional: `REPORT_TZ=Asia/Kolkata` sets the time zone used to group deliveries by day on the dashboard and reports (default: the server's own zone).
 
-In production the JWT secrets must be distinct, at least 32 characters long, and use generated values. `DEMO_MODE=true` enables demo seeding and simulation. Use it only with a disposable demo database.
+In production the JWT secrets must be distinct, at least 32 characters long, and use generated values. `DEMO_MODE=true` enables simulation and allows demo seeding in a `demo-*` emulator project.
 
 **`client/.env.production`** (committed) points the production build at relative URLs (`/api/v1`, same-origin sockets), so the build works wherever it is served from.
 
@@ -434,7 +452,7 @@ Vite reads `client/.env` at start-up, so restart the client after changing it. S
 
 ## 🐳 Running with Docker
 
-Copy `.env.example` to the root `.env`, set the RDS connection and JWT secrets, and download the RDS CA bundle. Compose binds the certificate into the server container using `DB_SSL_CA_PATH`.
+Copy `.env.example` to the root `.env`. Set the Firebase project ID, JWT secrets, and `GOOGLE_APPLICATION_CREDENTIALS_PATH` to the host path of the server's credentials configuration. Compose mounts this file read-only in the API container.
 
 ```bash
 docker compose build
@@ -446,13 +464,6 @@ docker compose up --build
 |---|---|
 | App (Nginx) | http://localhost:3000 |
 | API | http://localhost:5000/api/v1/health |
-
-For a demo, point the root `.env` at a disposable MySQL database and set `DEMO_MODE=true` before bringing the stack up.
-
-```bash
-docker compose exec server npm run seed
-docker compose exec server npm run simulate
-```
 
 ---
 
@@ -477,7 +488,7 @@ npm test             # from the root, or: cd server && npm test
 npm run build        # client production build; also catches Tailwind/JSX errors
 ```
 
-Server tests cover the geo utilities. CI also runs the MySQL integration test against a disposable MySQL 8.4 database. To run that test locally, initialize a dedicated test database, set its `DB_*` variables, and run `npm test` with `NODE_ENV=test`, `DEMO_MODE=false` and `MYSQL_INTEGRATION_TEST=1`.
+Server tests cover the geo utilities. CI also runs the Firestore integration test. To run it locally, start an emulator and run `npm test` with `NODE_ENV=test`, `DEMO_MODE=false`, `FIRESTORE_INTEGRATION_TEST=1`, `FIRESTORE_EMULATOR_HOST=127.0.0.1:8080`, and a dedicated `FIREBASE_PROJECT_ID=demo-fleettrack-test`.
 
 ---
 
@@ -499,18 +510,18 @@ Before real production use also add HTTPS (Nginx/TLS), refresh-token revocation,
 
 ### Deploy to AWS EC2 (no Docker)
 
-The EC2 instance runs Nginx and Node, which serves the API and built client. FleetTrack connects to an Amazon RDS MySQL instance. The scripts live in `deploy/`.
+The EC2 instance runs Nginx and Node, which serves the API and built client. FleetTrack connects to Cloud Firestore over HTTPS. The scripts live in `deploy/`.
 
-1. **Launch an instance.** Use Ubuntu Server 22.04 or 24.04. Allow SSH and web traffic to EC2 as needed. Configure the RDS security group to allow MySQL access from the EC2 application security group. [AWS RDS connectivity](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_ConnectToInstance.html)
+1. **Launch an instance.** Use Ubuntu Server 22.04 or 24.04. Allow SSH and web traffic to EC2 as needed and allow outbound HTTPS to Google APIs.
 2. **Connect** with SSH: `ssh -i your-key.pem ubuntu@<public-ip>`.
-3. Run the setup script. On the first run it installs Node, Nginx and PM2, clones the repo into `/opt/fleettrack`, generates JWT secrets and downloads the RDS certificate bundle.
+3. Run the setup script. On the first run it installs Node, Nginx and PM2, clones the repo into `/opt/fleettrack`, and generates JWT secrets.
 
    ```bash
    curl -fsSL https://raw.githubusercontent.com/Sharanpreet27-Singh/logistics-tracking-project/main/deploy/ec2-setup.sh -o ec2-setup.sh
    bash ec2-setup.sh
    ```
 
-   Enter the `DB_*` settings in `/opt/fleettrack/server/.env`, then rerun `bash ec2-setup.sh` to initialize the database schema, build the client, and start the API.
+   Enter `FIREBASE_PROJECT_ID` in `/opt/fleettrack/server/.env` and configure the host's Google Application Default Credentials. Deploy the Firestore rules and indexes as described above, then rerun `bash ec2-setup.sh` to check the database, build the client, and start the API.
 4. Add your `ADMIN_*` values to `/opt/fleettrack/server/.env` and run `npm run admin:create` from `/opt/fleettrack`. Remove the `ADMIN_*` values once the account is created. Sign in after HTTPS is configured.
 5. **Updates:** `cd /opt/fleettrack && bash deploy/deploy.sh` pulls, rebuilds and reloads with zero downtime.
 6. **HTTPS:** point a domain at the instance, set `CLIENT_URL=https://your-domain.com` in `server/.env`, then `sudo apt-get install -y certbot python3-certbot-nginx && sudo certbot --nginx -d your-domain.com`.
@@ -521,23 +532,7 @@ Other options: `docker compose up` on any Docker host (see above), or the client
 
 ### Continuous integration
 
-The repository includes a GitHub Actions workflow at `.github/workflows/ci.yml` that runs the server tests and the client build on every push and pull request to `main`:
-
-```yaml
-name: CI
-on:
-  push: { branches: [main] }
-  pull_request:
-jobs:
-  build:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: 20 }
-      - run: cd server && npm install && npm test
-      - run: cd client && npm install && npm run build
-```
+The GitHub Actions workflow runs the server tests against the Firestore emulator and builds the client on pushes and pull requests to `main`. [.github/workflows/ci.yml](.github/workflows/ci.yml)
 
 ---
 

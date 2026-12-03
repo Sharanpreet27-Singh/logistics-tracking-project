@@ -15,7 +15,8 @@
     "test": "npm test --prefix server",
     "build": "npm run build --prefix client",
     "start": "npm start --prefix server",
-    "serve": "npm run build && cross-env SERVE_CLIENT=true npm start --prefix server"
+    "serve": "npm run build && cross-env SERVE_CLIENT=true npm start --prefix server",
+    "db:migrate:mysql": "npm run db:migrate:mysql --prefix server"
   },
   "devDependencies": {
     "concurrently": "^9.1.0",

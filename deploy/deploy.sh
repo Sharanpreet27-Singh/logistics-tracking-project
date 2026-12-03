@@ -10,9 +10,7 @@ fi
 
 echo "==> Installing server dependencies"
 npm ci --prefix server --omit=dev
-if [ "${INIT_SCHEMA:-0}" = "1" ]; then
-  npm run db:init
-fi
+npm run db:init
 
 echo "==> Building client"
 npm ci --prefix client

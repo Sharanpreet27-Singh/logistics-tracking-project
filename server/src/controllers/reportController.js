@@ -1,4 +1,3 @@
-import { Op } from 'sequelize';
 import { Vehicle } from '../models/Vehicle.js';
 import { Driver } from '../models/Driver.js';
 import { Shipment } from '../models/Shipment.js';
@@ -10,11 +9,18 @@ const isOnTime = (s) => !s.eta || (s.deliveredAt && s.deliveredAt <= s.eta);
 
 async function perResource(Model, field, label) {
   const [items, shipments] = await Promise.all([
-    Model.findAll(),
-    Shipment.findAll({ where: { [field]: { [Op.ne]: null } }, attributes: [field, 'status', 'distanceKm', 'deliveredAt', 'eta'] }),
+    Model.read(),
+    Shipment.read(Shipment.ref.select(field, 'status', 'distanceKm', 'deliveredAt', 'eta')),
   ]);
+  const byResource = new Map();
+  for (const shipment of shipments) {
+    const id = shipment[field];
+    if (!id) continue;
+    if (!byResource.has(id)) byResource.set(id, []);
+    byResource.get(id).push(shipment);
+  }
   return items.map((item) => {
-    const mine = shipments.filter((s) => String(s[field]) === String(item._id));
+    const mine = byResource.get(item._id) || [];
     const delivered = mine.filter((s) => s.status === 'Delivered');
     return {
       id: item._id,
@@ -40,10 +46,8 @@ export const deliveryReport = asyncHandler(async (req, res) => {
   const to = req.query.to ? new Date(req.query.to) : new Date();
   const from = req.query.from ? new Date(req.query.from) : new Date(to.getTime() - 29 * 86400000);
   if (!Number.isFinite(from.getTime()) || !Number.isFinite(to.getTime())) throw new ApiError(400, 'Invalid report dates');
-  const delivered = await Shipment.findAll({
-    where: { status: 'Delivered', deliveredAt: { [Op.between]: [from, to] } },
-    attributes: ['deliveredAt', 'distanceKm', 'eta'],
-  });
+  const delivered = await Shipment.read(Shipment.ref.where('status', '==', 'Delivered')
+    .where('deliveredAt', '>=', from).where('deliveredAt', '<=', to).select('deliveredAt', 'distanceKm', 'eta'));
   const days = {};
   for (const s of delivered) {
     const k = dayKey(s.deliveredAt);

@@ -1,0 +1,10 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // The FleetTrack API authorizes users and accesses Firestore through IAM.
+    // Apply the client denial to every collection and subcollection.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

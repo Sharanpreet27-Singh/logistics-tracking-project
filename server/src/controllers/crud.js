@@ -1,54 +1,64 @@
-import { Op } from 'sequelize';
-import { sequelize } from '../config/db.js';
-import { serialize } from '../models/index.js';
+import { normalizeText } from '../models/Collection.js';
+import { populate } from '../models/index.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { ApiError } from '../utils/ApiError.js';
 
 /** Generic CRUD handlers with pagination, literal search, and whitelisted filters. */
-export function crud({ Model, schema, searchFields = [], filters = [], include = [] }) {
+export function crud({ Model, schema, searchFields = [], filters = {}, links = [] }) {
   return {
     list: asyncHandler(async (req, res) => {
       const limit = Math.min(200, Math.max(1, Math.trunc(Number(req.query.limit)) || 50));
       const page = Math.min(Math.floor(Number.MAX_SAFE_INTEGER / limit), Math.max(1, Math.trunc(Number(req.query.page)) || 1));
-      const where = {};
-      for (const field of filters) {
+      const offset = (page - 1) * limit;
+      const selected = [];
+      for (const [field, choices] of Object.entries(filters)) {
         const value = req.query[field];
         if (typeof value !== 'string' || !value) continue;
-        where[field] = value.includes(',') ? { [Op.in]: value.split(',').map((s) => s.trim()).filter(Boolean) } : value;
+        const matches = value.split(',').map((item) => normalizeText(item.trim()));
+        const values = choices.filter((choice) => matches.includes(normalizeText(choice)));
+        if (!values.length) return res.json({ success: true, data: [], meta: { page, limit, total: 0 } });
+        selected.push([field, values]);
       }
-      if (typeof req.query.search === 'string' && req.query.search && searchFields.length) {
-        const text = sequelize.fn('LOWER', req.query.search);
-        where[Op.or] = searchFields.map((field) => sequelize.where(
-          sequelize.fn('LOCATE', text, sequelize.fn('LOWER', sequelize.col(`${Model.name}.${field}`))), { [Op.gt]: 0 }
-        ));
+
+      let query = Model.ref.orderBy('createdAt', 'desc');
+      if (selected.length) {
+        const [field, values] = selected.shift();
+        query = values.length === 1 ? query.where(field, '==', values[0]) : query.where(field, 'in', values);
       }
-      const [rows, total] = await Promise.all([
-        Model.findAll({ where, include, order: [['createdAt', 'DESC'], ['_id', 'DESC']], offset: (page - 1) * limit, limit }),
-        Model.count({ where }),
-      ]);
-      res.json({ success: true, data: rows.map(serialize), meta: { page, limit, total } });
+
+      const search = typeof req.query.search === 'string' && searchFields.length ? normalizeText(req.query.search) : '';
+      let rows, total;
+      if (search || selected.length) {
+        // Firestore does not support case-insensitive substring search.
+        const matches = (await Model.read(query)).filter((row) =>
+          selected.every(([field, values]) => values.includes(row[field])) &&
+          (!search || searchFields.some((field) => normalizeText(String(row[field] ?? '')).includes(search)))
+        );
+        total = matches.length;
+        rows = matches.slice(offset, offset + limit);
+      } else {
+        total = await Model.count(query);
+        rows = offset < total ? await Model.read(query.offset(offset).limit(limit)) : [];
+      }
+      res.json({ success: true, data: await populate(rows, links), meta: { page, limit, total } });
     }),
     get: asyncHandler(async (req, res) => {
-      const row = await Model.findByPk(req.params.id, { include });
+      const row = await Model.get(req.params.id);
       if (!row) throw new ApiError(404, 'Not found');
-      res.json({ success: true, data: serialize(row) });
+      const [data] = await populate([row], links);
+      res.json({ success: true, data });
     }),
     create: asyncHandler(async (req, res) => {
-      const row = await Model.create(schema.parse(req.body));
-      res.status(201).json({ success: true, data: row });
+      const data = await Model.create(schema.parse(req.body));
+      res.status(201).json({ success: true, data });
     }),
     update: asyncHandler(async (req, res) => {
-      const changes = schema.partial().parse(req.body);
-      const row = await sequelize.transaction(async (transaction) => {
-        const record = await Model.findByPk(req.params.id, { transaction, lock: true });
-        if (!record) throw new ApiError(404, 'Not found');
-        return record.update(changes, { transaction });
-      });
-      res.json({ success: true, data: row });
+      const data = await Model.update(req.params.id, schema.partial().parse(req.body));
+      if (!data) throw new ApiError(404, 'Not found');
+      res.json({ success: true, data });
     }),
     remove: asyncHandler(async (req, res) => {
-      const count = await Model.destroy({ where: { _id: req.params.id } });
-      if (!count) throw new ApiError(404, 'Not found');
+      if (!(await Model.remove(req.params.id))) throw new ApiError(404, 'Not found');
       res.json({ success: true, message: 'Deleted' });
     }),
   };

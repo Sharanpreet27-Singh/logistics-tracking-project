@@ -1,4 +1,4 @@
-// PM2 process file. MySQL settings and other secrets come from server/.env.
+// PM2 process file. Firestore settings and secrets come from server/.env.
 const path = require('node:path');
 const server = path.join(__dirname, '..', 'server');
 

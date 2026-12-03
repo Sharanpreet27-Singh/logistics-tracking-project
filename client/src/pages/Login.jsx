@@ -176,8 +176,8 @@ export default function Login() {
   const { user, login } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
-  const [email, setEmail] = useState('admin@fleet.com');
-  const [password, setPassword] = useState('Admin@123');
+  const [email, setEmail] = useState(SHOW_DEMO_ACCOUNTS ? DEMO[0].email : '');
+  const [password, setPassword] = useState(SHOW_DEMO_ACCOUNTS ? DEMO[0].password : '');
   const [show, setShow] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);

@@ -6,8 +6,8 @@
 #     bash ec2-setup.sh                       # uses the repo above
 #     bash ec2-setup.sh <your-fork-git-url>   # or your own fork
 #
-#   The first run creates server/.env and downloads the RDS certificate bundle.
-#   Enter your RDS MySQL settings in server/.env, then rerun the script.
+#   The first run creates server/.env.
+#   Set the Firebase project ID and configure Application Default Credentials, then rerun.
 #
 # Installs Node 20, Nginx and PM2, clones the repo into /opt/fleettrack,
 # generates JWT secrets, builds the client, starts the API under PM2 and puts Nginx in front on port 80.
@@ -39,10 +39,6 @@ fi
 cd "$APP_DIR"
 
 echo "==> Environment file"
-mkdir -p server/certs
-if [ ! -s server/certs/rds-global-bundle.pem ]; then
-  curl -fsSL --remove-on-error https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem -o server/certs/rds-global-bundle.pem
-fi
 if [ ! -f server/.env ]; then
   install -m 600 server/.env.production.example server/.env
   sed -i "s|^JWT_ACCESS_SECRET=.*|JWT_ACCESS_SECRET=$(openssl rand -hex 32)|" server/.env
@@ -51,12 +47,12 @@ if [ ! -f server/.env ]; then
   TOKEN=$(curl -sX PUT "http://169.254.169.254/latest/api/token" -H "X-aws-ec2-metadata-token-ttl-seconds: 60" || true)
   PUBLIC_IP=$(curl -s -H "X-aws-ec2-metadata-token: ${TOKEN}" http://169.254.169.254/latest/meta-data/public-ipv4 || true)
   if [ -n "$PUBLIC_IP" ]; then sed -i "s|^CLIENT_URL=.*|CLIENT_URL=http://${PUBLIC_IP}|" server/.env; fi
-  echo "    Set DB_HOST, DB_PORT, DB_NAME, DB_USER and DB_PASSWORD in $APP_DIR/server/.env, then rerun this script."
+  echo "    Set FIREBASE_PROJECT_ID in $APP_DIR/server/.env, configure Google Application Default Credentials, then rerun this script."
   exit 0
 fi
 
 echo "==> Build and start"
-NO_PULL=1 INIT_SCHEMA=1 bash deploy/deploy.sh
+NO_PULL=1 bash deploy/deploy.sh
 
 echo "==> Nginx"
 sudo cp deploy/nginx.conf /etc/nginx/sites-available/fleettrack

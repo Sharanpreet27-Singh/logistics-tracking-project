@@ -11,6 +11,7 @@ import * as routing from '../controllers/routeController.js';
 import * as alerts from '../controllers/alertController.js';
 import { trackShipment } from '../controllers/trackController.js';
 import { Driver, Shipment, Vehicle } from '../models/index.js';
+import { DRIVER_STATUSES, SHIPMENT_STATUSES, VEHICLE_STATUSES, VEHICLE_TYPES } from '../models/constants.js';
 import { vehicleSchema, driverSchema, shipmentCreateSchema } from '../validators/schemas.js';
 
 const router = Router();
@@ -46,8 +47,8 @@ const vehicleCrud = crud({
   Model: Vehicle,
   schema: vehicleSchema,
   searchFields: ['registrationNo', 'make', 'model'],
-  filters: ['status', 'type'],
-  include: [{ association: 'assignedDriverRecord', attributes: ['_id', 'name', 'phone'] }],
+  filters: { status: VEHICLE_STATUSES, type: VEHICLE_TYPES },
+  links: [['assignedDriver', Driver, ['_id', 'name', 'phone']]],
 });
 router.get('/vehicles', vehicleCrud.list);
 router.post('/vehicles', manage, vehicleCrud.create);
@@ -59,8 +60,8 @@ const driverCrud = crud({
   Model: Driver,
   schema: driverSchema,
   searchFields: ['name', 'phone', 'licenseNo'],
-  filters: ['status'],
-  include: [{ association: 'assignedVehicleRecord', attributes: ['_id', 'registrationNo'] }],
+  filters: { status: DRIVER_STATUSES },
+  links: [['assignedVehicle', Vehicle, ['_id', 'registrationNo']]],
 });
 router.get('/drivers', driverCrud.list);
 router.post('/drivers', manage, driverCrud.create);
@@ -72,10 +73,10 @@ const shipmentCrud = crud({
   Model: Shipment,
   schema: shipmentCreateSchema,
   searchFields: ['trackingId', 'customerName'],
-  filters: ['status'],
-  include: [
-    { association: 'vehicleRecord', attributes: ['_id', 'registrationNo', 'type', 'location'] },
-    { association: 'driverRecord', attributes: ['_id', 'name', 'phone'] },
+  filters: { status: SHIPMENT_STATUSES },
+  links: [
+    ['vehicle', Vehicle, ['_id', 'registrationNo', 'type', 'location']],
+    ['driver', Driver, ['_id', 'name', 'phone']],
   ],
 });
 router.get('/shipments', shipmentCrud.list);

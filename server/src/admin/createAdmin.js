@@ -1,7 +1,7 @@
-import { UniqueConstraintError } from 'sequelize';
 import { z } from 'zod';
-import { checkSchema, connectDB, sequelize } from '../config/db.js';
-import { User } from '../models/index.js';
+import { connectDB, db } from '../config/db.js';
+import { DuplicateValueError } from '../models/Collection.js';
+import { User, hashPassword } from '../models/User.js';
 import { loginSchema } from '../validators/schemas.js';
 
 const adminSchema = z.object({
@@ -22,15 +22,14 @@ if (!credentials.success) {
 
   try {
     await connectDB();
-    await checkSchema();
-    const passwordHash = await User.hash(password);
+    const passwordHash = await hashPassword(password);
     await User.create({ name, email, passwordHash, role: 'admin' });
     console.log('Admin account created. Remove the one-time ADMIN_* settings from server/.env.');
   } catch (error) {
-    if (!(error instanceof UniqueConstraintError)) throw error;
+    if (!(error instanceof DuplicateValueError)) throw error;
     console.error('An account with this email already exists.');
     process.exitCode = 1;
   } finally {
-    await sequelize.close();
+    await db.terminate();
   }
 }

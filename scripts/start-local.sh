@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Starts FleetTrack for local development on macOS / Linux: API, client and GPS simulator in one
-# terminal. Ctrl+C stops all three. Needs Node 18+ and a configured MySQL demo database.
+# terminal. Ctrl+C stops all three. Start the Firestore emulator first.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 

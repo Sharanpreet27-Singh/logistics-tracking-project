@@ -1,6 +1,6 @@
 import jwt from 'jsonwebtoken';
 import { env } from '../config/env.js';
-import { User } from '../models/User.js';
+import { User, verifyPassword } from '../models/User.js';
 import { ApiError } from '../utils/ApiError.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { loginSchema } from '../validators/schemas.js';
@@ -18,12 +18,11 @@ function signTokens(user) {
 
 export const login = asyncHandler(async (req, res) => {
   const { email, password } = loginSchema.parse(req.body);
-  const user = await User.unscoped().findOne({ where: { email: email.toLowerCase() } });
-  if (!user || !user.isActive || !(await user.verifyPassword(password))) {
+  const user = await User.findUnique(email);
+  if (!user || !user.isActive || !(await verifyPassword(password, user.passwordHash))) {
     throw new ApiError(401, 'Incorrect email or password');
   }
-  user.lastLogin = new Date();
-  await user.save();
+  if (!(await User.update(user._id, { lastLogin: new Date() }))) throw new ApiError(401, 'Account not available');
   res.json({ success: true, data: { user: publicUser(user), ...signTokens(user) } });
 });
 
@@ -36,13 +35,13 @@ export const refresh = asyncHandler(async (req, res) => {
   } catch {
     throw new ApiError(401, 'Refresh token is invalid or expired');
   }
-  const user = await User.findByPk(payload.sub);
+  const user = await User.get(payload.sub);
   if (!user || !user.isActive) throw new ApiError(401, 'Account not available');
   res.json({ success: true, data: signTokens(user) });
 });
 
 export const me = asyncHandler(async (req, res) => {
-  const user = await User.findByPk(req.user.id);
+  const user = await User.get(req.user.id);
   if (!user) throw new ApiError(404, 'User not found');
   res.json({ success: true, data: publicUser(user) });
 });

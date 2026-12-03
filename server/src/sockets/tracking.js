@@ -1,6 +1,6 @@
 import jwt from 'jsonwebtoken';
 import { Server } from 'socket.io';
-import { sequelize } from '../config/db.js';
+import { db } from '../config/db.js';
 import { env } from '../config/env.js';
 import { Vehicle } from '../models/Vehicle.js';
 import { locationSchema } from '../validators/schemas.js';
@@ -35,24 +35,26 @@ export function initSockets(httpServer) {
       if (!parsed.success) return;
       const { vehicleId, lat, lng, speed, heading } = parsed.data;
       try {
-        const vehicle = await sequelize.transaction(async (transaction) => {
-          const record = await Vehicle.findByPk(vehicleId, { transaction, lock: true });
+        const result = await db.runTransaction(async (transaction) => {
+          const record = await Vehicle.get(vehicleId, transaction);
           if (!record || record.status === 'maintenance') return null;
           // A halted moving vehicle becomes stopped. A booked or idle vehicle keeps its status.
           const status = speed > 0 ? 'moving' : (record.status === 'moving' ? 'stopped' : record.status);
-          await record.update({ location: { lat, lng }, speed, heading, lastUpdated: new Date(), status }, { transaction });
-          if (speed > SPEED_LIMIT_KMH) {
-            await createAlert({
-              type: 'speeding',
-              severity: 'warning',
-              message: `${record.registrationNo} is travelling at ${Math.round(speed)} km/h`,
-              vehicle: record._id,
-              dedupeMinutes: 5,
-            }, transaction);
-          }
-          return record;
+          const alert = speed > SPEED_LIMIT_KMH ? await createAlert({
+            type: 'speeding',
+            severity: 'warning',
+            message: `${record.registrationNo} is travelling at ${Math.round(speed)} km/h`,
+            vehicle: record._id,
+            dedupeMinutes: 5,
+          }, transaction) : null;
+          const vehicle = Vehicle.patch(transaction, record, { location: { lat, lng }, speed, heading, lastUpdated: new Date(), status });
+          return { vehicle, alert };
         });
-        if (vehicle) emit('vehicle:location', { vehicleId, lat, lng, speed, heading, status: vehicle.status, timestamp: vehicle.lastUpdated });
+        if (result) {
+          const { vehicle, alert } = result;
+          if (alert) emit('alert:new', alert);
+          emit('vehicle:location', { vehicleId, lat, lng, speed, heading, status: vehicle.status, timestamp: vehicle.lastUpdated });
+        }
       } catch (err) {
         console.error('vehicle:location failed', err.message);
       }

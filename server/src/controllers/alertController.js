@@ -1,26 +1,33 @@
-import { Alert, serialize } from '../models/index.js';
+import { db } from '../config/db.js';
+import { Alert, Vehicle, populate } from '../models/index.js';
 import { ApiError } from '../utils/ApiError.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 
 export const listAlerts = asyncHandler(async (req, res) => {
   const limit = Math.min(100, Math.max(1, Math.trunc(Number(req.query.limit)) || 50));
-  const where = {};
-  if (req.query.isRead === 'true' || req.query.isRead === 'false') where.isRead = req.query.isRead === 'true';
-  const [rows, total] = await Promise.all([
-    Alert.findAll({ where, order: [['createdAt', 'DESC']], limit, include: [{ association: 'vehicleRecord', attributes: ['_id', 'registrationNo'] }] }),
-    Alert.count({ where }),
-  ]);
-  res.json({ success: true, data: rows.map(serialize), meta: { total, limit } });
+  let query = Alert.ref.orderBy('createdAt', 'desc');
+  if (req.query.isRead === 'true' || req.query.isRead === 'false') {
+    query = query.where('isRead', '==', req.query.isRead === 'true');
+  }
+  const [rows, total] = await Promise.all([Alert.read(query.limit(limit)), Alert.count(query)]);
+  const data = await populate(rows, [['vehicle', Vehicle, ['_id', 'registrationNo']]]);
+  res.json({ success: true, data, meta: { total, limit } });
 });
 
 export const markRead = asyncHandler(async (req, res) => {
-  const alert = await Alert.findByPk(req.params.id);
-  if (!alert) throw new ApiError(404, 'Alert not found');
-  await alert.update({ isRead: true });
-  res.json({ success: true, data: alert });
+  const data = await Alert.update(req.params.id, { isRead: true });
+  if (!data) throw new ApiError(404, 'Alert not found');
+  res.json({ success: true, data });
 });
 
 export const markAllRead = asyncHandler(async (_req, res) => {
-  await Alert.update({ isRead: true }, { where: { isRead: false } });
+  const unread = await Alert.ref.where('isRead', '==', false).select().get();
+  const writer = db.bulkWriter();
+  const updatedAt = new Date();
+  try {
+    await Promise.all(unread.docs.map((doc) => writer.update(doc.ref, { isRead: true, updatedAt })));
+  } finally {
+    await writer.close();
+  }
   res.json({ success: true, message: 'All alerts marked as read' });
 });
